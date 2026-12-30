@@ -468,11 +468,11 @@ html.dark .app-header {
 }
 html.dark .week-row { background: #1e293b; }
 
-.week-row:hover:not(.week-row-selected) {
+.week-row:hover:not(.week-row-selected):not(.week-row-bloqueada) {
   border-color: var(--vac-accent);
   background: var(--vac-accent-bg);
 }
-html.dark .week-row:hover:not(.week-row-selected) { background: #1e3a8a22; }
+html.dark .week-row:hover:not(.week-row-selected):not(.week-row-bloqueada) { background: #1e3a8a22; }
 
 .week-row-selected {
   border-color: var(--vac-accent);
@@ -480,6 +480,9 @@ html.dark .week-row:hover:not(.week-row-selected) { background: #1e3a8a22; }
   box-shadow: 0 0 0 3px rgba(37,99,235,0.12);
 }
 html.dark .week-row-selected { background: #1e3a8a; }
+
+.week-row-bloqueada { opacity: 0.5; cursor: not-allowed; }
+.week-row-motivo { font-size: 11px; font-style: italic; }
 
 .week-row-check {
   width: 18px;

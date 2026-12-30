@@ -14,7 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.documentElement.classList.add('dark');
   }
 
-  semanas = getWeeks(CONFIG.semanasAdelante);
+  semanas = generarSemanas(new Date(), CONFIG.semanasAdelante, CONFIG.FERIADOS_LARGOS);
 
   // Poblar dropdown de empleados
   const sel = document.getElementById('selectEmpleado');
@@ -136,33 +136,6 @@ async function fetchVacaciones() {
 }
 
 // ── Semanas ────────────────────────────────────────────────
-function getWeeks(n) {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const day = today.getDay(); // 0=Dom, 1=Lun...
-  let startMonday;
-  if (day === 1) {
-    startMonday = new Date(today);
-  } else {
-    startMonday = new Date(today);
-    const diff = (8 - day) % 7 || 7;
-    startMonday.setDate(today.getDate() + diff);
-  }
-  const weeks = [];
-  for (let i = 0; i < n; i++) {
-    const inicio = new Date(startMonday);
-    inicio.setDate(startMonday.getDate() + i * 7);
-    const fin = new Date(inicio);
-    fin.setDate(inicio.getDate() + 6);
-    weeks.push({ inicio, fin });
-  }
-  return weeks;
-}
-
-function isoDate(d) {
-  return d.toISOString().split('T')[0];
-}
-
 function formatDate(d) {
   const months = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
   return `${d.getDate()} ${months[d.getMonth()]}`;
@@ -178,14 +151,17 @@ function formatWeekRange(inicio, fin) {
   return `${formatDate(inicio)} ${inicio.getFullYear()} – ${formatDate(fin)} ${fin.getFullYear()}`;
 }
 
-// Determina si una vacación ocupa la semana dada
+// Determina si una vacación (no rechazada) ocupa la semana dada
 function vacacionEnSemana(vac, semana) {
-  const vi = vac.semana_inicio;
-  const vf = vac.semana_fin;
-  const si = isoDate(semana.inicio);
-  const sf = isoDate(semana.fin);
-  // overlap: inicio1 <= fin2 && fin1 >= inicio2
-  return vi <= sf && vf >= si;
+  if (vac.estado === 'rechazada') return false;
+  return vac.semana_inicio <= isoDate(semana.fin) && vac.semana_fin >= isoDate(semana.inicio);
+}
+
+// Motivo por el que el empleado logueado no puede pedir esas filas, o null
+function motivoBloqueo(indices, vacaciones = allVacaciones) {
+  const c = buscarConflicto(vacaciones, rangoSolicitud(semanas, indices), currentEmployee, GRUPOS_INCOMPATIBLES);
+  if (!c) return null;
+  return c.propio ? 'Ya tenés una solicitud en estas fechas' : `No disponible: coincide con ${apellido(c.empleado)}`;
 }
 
 // ── Render: Solicitar ──────────────────────────────────────
@@ -237,15 +213,18 @@ function renderSolicitar() {
         return `<span class="${cls}">${apellido(v.empleado)}</span>`;
       }).join('');
 
+      const motivo = motivoBloqueo([i]);
+      const bloqueo = motivo ? `<span class="week-row-motivo">${motivo}</span>` : '';
+
       gridHtml += `
-        <button class="week-row${isSelected ? ' week-row-selected' : ''}" data-week="${i}" onclick="handleWeekClick(${i})">
+        <button class="week-row${isSelected ? ' week-row-selected' : ''}${motivo ? ' week-row-bloqueada' : ''}" data-week="${i}"${motivo ? ' disabled' : ''} onclick="handleWeekClick(${i})">
           <div class="week-row-check">
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
               <path d="M2 5l2.5 2.5L8 3" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </div>
           <div class="week-row-range">${range}</div>
-          <div class="week-row-names">${badgesHtml || '<span class="week-row-libre">Libre</span>'}</div>
+          <div class="week-row-names">${badgesHtml || '<span class="week-row-libre">Libre</span>'}${bloqueo}</div>
         </button>`;
     });
   });
@@ -290,6 +269,8 @@ function handleWeekClick(weekIndex) {
   } else if (selectedWeeks.length === 1) {
     const existing = selectedWeeks[0];
     if (Math.abs(existing - weekIndex) === 1) {
+      const motivo = motivoBloqueo([existing, weekIndex]);
+      if (motivo) { showToast(motivo, 'error'); return; }
       selectedWeeks = [Math.min(existing, weekIndex), Math.max(existing, weekIndex)];
     } else {
       selectedWeeks = [weekIndex];
@@ -336,12 +317,14 @@ function updateConfirmPanel() {
   const datesEl = document.getElementById('confirmDates');
   if (!datesEl || selectedWeeks.length === 0) return;
 
-  const first = semanas[Math.min(...selectedWeeks)];
-  const last  = semanas[Math.max(...selectedWeeks)];
-  datesEl.textContent = `Del ${formatDate(first.inicio)} al ${formatDate(last.fin)} ${last.fin.getFullYear()}`;
+  const { inicio, fin } = rangoSolicitud(semanas, selectedWeeks);
+  const d1 = new Date(inicio + 'T00:00:00');
+  const d2 = new Date(fin + 'T00:00:00');
+  datesEl.textContent = `Del ${formatDate(d1)} al ${formatDate(d2)} ${d2.getFullYear()}`;
 }
 
 function cancelarSeleccion() {
+  if (confirmando) return; // ya se está enviando
   selectedWeeks = [];
   confirmando = false;
   hideConfirmPanel();
@@ -356,17 +339,29 @@ async function confirmarSolicitud() {
   btn.disabled = true;
   btn.innerHTML = `<span class="spinner-sm"></span> Enviando…`;
 
-  const first = semanas[Math.min(...selectedWeeks)];
-  const last  = semanas[Math.max(...selectedWeeks)];
-
+  const indices = [...selectedWeeks];
+  const rango = rangoSolicitud(semanas, indices);
   const body = {
     empleado: currentEmployee,
-    semana_inicio: isoDate(first.inicio),
-    semana_fin: isoDate(last.fin),
+    semana_inicio: rango.inicio,
+    semana_fin: rango.fin,
     fecha_solicitud: isoDate(new Date())
   };
 
   try {
+    // Alguien pudo pedir esas fechas con la pantalla abierta
+    const actuales = await fetchVacaciones();
+    if (currentEmployee !== body.empleado) { confirmando = false; return; } // salió mientras esperaba
+    const motivo = motivoBloqueo(indices, actuales);
+    if (motivo) {
+      allVacaciones = actuales;
+      selectedWeeks = [];
+      confirmando = false;
+      renderSolicitar();
+      showToast(motivo, 'error');
+      return;
+    }
+
     const url = CONFIG.webhookBase + CONFIG.webhookSolicitar;
     const res = await fetch(url, {
       method: 'POST',

@@ -15,3 +15,9 @@ const EMPLEADOS = [
   "Gastón Rossi",
   "Christian Krenz"
 ];
+
+// Quienes están en un mismo grupo no pueden tener vacaciones los mismos días.
+// Usar el nombre tal cual figura arriba. Ejemplo:
+//   ["Juan Ferrigno", "Lautaro Cardozo"],
+const GRUPOS_INCOMPATIBLES = [
+];
